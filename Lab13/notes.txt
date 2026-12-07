@@ -1,0 +1,7 @@
+1. Without the semaphore, each character is written by a separate write() system call. A 30-letter line plus its newline takes 31 calls, so the scheduler can switch processes between characters and interleave their output.
+
+2. The critical section starts at sem_down(3) and ends at sem_up(3) in lines(). They bracket the loop that writes all characters of one line.
+
+3. wakeup(s) wakes all processes sleeping on that semaphore, but sem_up adds only one unit. Before an awakened waiter reacquires the lock, another runnable process may consume the unit. The waiters must recheck the condition and sleep again, so the test must be a while loop.
+
+4. If sem_down slept while holding s->lock, sem_up could not acquire that lock to increment the value or wake the sleeper. The waiter would retain the lock while asleep and block the only operation that could make progress, causing deadlock.

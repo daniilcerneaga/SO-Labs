@@ -1,0 +1,112 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{lmodern}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false
+}
+
+\title{Laboratory Work No. 17\\Threads Share Memory and Race}
+\author{Daniil Cerneaga, FAF-243\\
+Operating Systems, FCIM, Technical University of Moldova}
+\date{7 December 2026}
+
+\begin{document}
+\maketitle
+
+\section{Objective}
+
+The objective is to observe that POSIX threads in one process share memory
+and to demonstrate a race condition when several threads update a shared
+counter without synchronization.
+
+\section{Implementation}
+
+The experiment is implemented in \texttt{experiment.c}. It creates the
+requested number of POSIX threads; every worker increments the same global
+\texttt{counter} one million times. The main thread joins the workers and
+prints the actual and expected totals.
+
+\texttt{fire\_two.c} runs the experiment with two threads, while
+\texttt{fire.c} runs it with four. Both executables use the common
+implementation declared in \texttt{experiment.h}. Thread creation and join
+errors are reported with the corresponding pthread error message.
+
+\begin{lstlisting}[language=C]
+for (long i = 0; i < INCREMENTS; ++i)
+    counter++;
+\end{lstlisting}
+
+The increment is intentionally not protected by a mutex or implemented as
+an atomic operation.
+
+\section{Build and execution}
+
+On Linux with GCC, Make, and POSIX threads, build and run both experiments
+from the \texttt{Lab17} directory:
+
+\begin{lstlisting}
+make
+make test
+\end{lstlisting}
+
+The recorded run produced:
+
+\begin{lstlisting}
+threads = 2, counter = 1201504 (expected 2000000)
+threads = 4, counter = 1504288 (expected 4000000)
+\end{lstlisting}
+
+These are observed results, not guaranteed outputs. Different schedules and
+compiler decisions can produce different totals.
+
+\section{Analysis}
+
+Threads of a process share its address space, including global variables.
+Consequently, all worker threads access the same \texttt{counter}.
+
+Although \texttt{counter++} looks like one operation in C, it is a
+read-modify-write sequence: a thread reads the old value, computes the next
+value, and stores it. If two threads read the same old value before either
+store completes, one increment can overwrite the other. The lost updates
+explain why the observed totals are below the expected values.
+
+In the C memory model, unsynchronized concurrent accesses that include a
+write constitute a data race. A data race results in undefined behavior,
+so the language does not guarantee a particular final value; even an
+apparently correct result on one run would not establish correctness.
+
+\section{Observe}
+
+\begin{enumerate}
+  \item \textbf{Can threads modify the same variable?} Yes. Threads within
+  one process share global and heap memory. All workers in this experiment
+  modify the shared global counter.
+  \item \textbf{Why can the result be less than expected?} The increment is
+  not atomic. Concurrent read-modify-write sequences can overwrite one
+  another, losing updates.
+  \item \textbf{How can the race be prevented?} Protect the increment with a
+  \texttt{pthread\_mutex\_t}, or use an appropriate C atomic integer and
+  atomic increment. The experiment intentionally omits synchronization to
+  expose the race.
+\end{enumerate}
+
+\section{Conclusion}
+
+The experiment demonstrates that threads share process memory and that
+sharing a variable does not automatically make updates safe. A mutex or an
+atomic operation is required when every increment must be preserved.
+
+\end{document}

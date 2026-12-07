@@ -1,0 +1,150 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage[T1,T2A]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english,russian]{babel}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  columns=fullflexible,
+  keepspaces=true
+}
+
+\title{Laboratory Work No. 13\\Semaphores in Your Own Kernel (xv6)}
+\author{Daniil Cerneaga, FAF-243\\
+Operating Systems, FCIM, Technical University of Moldova}
+\date{7 December 2026}
+
+\begin{document}
+\maketitle
+
+\section{Objective}
+
+The goal is to implement counting semaphores inside xv6 and expose them to
+user processes through three system calls: \texttt{sem\_init},
+\texttt{sem\_down}, and \texttt{sem\_up}. A fixed table of eight semaphores
+is shared by all processes. Each entry contains an integer count protected
+by a spinlock. A process that calls \texttt{sem\_down} with a zero count
+registers the semaphore address as its sleep channel and blocks in the
+kernel until a caller of \texttt{sem\_up} wakes it.
+
+The implementation extends the Lab 10 xv6 tree. Existing system call 22
+(\texttt{sync}) and 23 (\texttt{trace}) remain unchanged; semaphore calls
+use 24, 25, and 26 respectively.
+
+\section{Implementation}
+
+\subsection{System call interface}
+
+The kernel syscall-number header, syscall dispatcher, user declarations,
+and \texttt{usys.pl} stubs were extended for all three calls. The dispatcher
+also has names for these entries so that Lab 10 tracing continues to print
+meaningful names. The Makefile links \texttt{kernel/sem.c} into the kernel
+and includes the \texttt{semtest} and \texttt{mix} programs in the user
+image.
+
+\subsection{Kernel semaphore operations}
+
+\texttt{sys\_sem\_init} validates the identifier (0--7) and nonnegative
+initial count, then sets the count while holding its lock.
+\texttt{sys\_sem\_down} validates the identifier, waits while the count is
+zero, and decrements it under the same lock. The sleep sequence is specific
+to this xv6 tree:
+
+\begin{lstlisting}[language=C]
+while (s->value == 0) {
+  sleep_prepare(s);
+  release(&s->lock);
+  sleep();
+  acquire(&s->lock);
+  if (killed(myproc())) {
+    release(&s->lock);
+    return -1;
+  }
+}
+s->value--;
+\end{lstlisting}
+
+\texttt{sleep\_prepare} registers the waiting channel before the semaphore
+lock is released. Consequently, if \texttt{sem\_up} happens before the
+process reaches \texttt{sleep()}, the kernel sleep routine sees that the
+process has already been woken and returns rather than losing the wakeup.
+The count is always rechecked after sleeping. \texttt{sys\_sem\_up}
+increments the count and calls \texttt{wakeup(s)} while protecting the
+semaphore state.
+
+\section{Tests and expected behaviour}
+
+\subsection{\texttt{semtest}: ordering and ping-pong}
+
+The first test initializes semaphore 0 to zero. The child blocks in
+\texttt{sem\_down(0)} while the parent waits ten ticks, prints its message,
+and signals the child. The second test initializes semaphores 1 and 2 to
+one and zero, then passes the turn between the parent (ping) and child
+(pong).
+
+\begin{lstlisting}
+parent: done, I let the child go
+child: I ran after the parent
+ping 1
+  pong 1
+ping 2
+  pong 2
+ping 3
+  pong 3
+semtest: OK
+\end{lstlisting}
+
+\subsection{\texttt{mix}: semaphore as a lock}
+
+The \texttt{mix} program forks two writers, each of which prints five
+30-letter lines using one \texttt{write} call per character. Without the
+lock, processes can be interleaved between calls. With the optional
+argument, both writers use semaphore 3 (initialized to one); the
+\texttt{sem\_down(3)} and \texttt{sem\_up(3)} calls bracket the entire
+character-writing loop for each line. Thus each line is a critical section.
+
+\section{Observations}
+
+\begin{enumerate}
+  \item A line contains 30 letters and a newline, written separately, so
+  it takes 31 \texttt{write()} system calls. A process switch between calls
+  can interleave the output.
+  \item \texttt{sem\_down(3)} and \texttt{sem\_up(3)} establish the bounds
+  of the critical section around the loop that writes a line.
+  \item A wakeup is not ownership of a semaphore unit. \texttt{wakeup(s)}
+  wakes all sleepers on the channel, while \texttt{sem\_up} adds only one
+  unit. Another runnable process can consume that unit before a woken
+  waiter reacquires the lock. Each process must therefore recheck the
+  condition in a \texttt{while} loop after waking.
+  \item Sleeping while holding the semaphore spinlock would prevent
+  \texttt{sem\_up} from acquiring that lock to increment the count and wake
+  the waiter. The waiter would block the operation required for progress,
+  resulting in deadlock.
+\end{enumerate}
+
+\section{Validation}
+
+The kernel and filesystem built successfully with the RISC-V GNU toolchain.
+The modified tree was booted under QEMU 10.2.1 with three harts. Running
+\texttt{semtest} printed the parent message before the child, then three
+strictly alternating ping/pong pairs, and ended with \texttt{semtest: OK}.
+The unlocked \texttt{mix} run showed interleaved characters. In
+\texttt{mix lock}, all ten output lines contained one repeated character
+each, confirming that the semaphore protected each line.
+
+\section{Conclusion}
+
+The lab demonstrates that a counting semaphore combines a protected count
+with kernel sleep and wakeup. Blocking in \texttt{sem\_down} avoids busy
+waiting, while rechecking the count handles competing waiters correctly.
+Using the same primitive as a binary semaphore also makes a multi-call
+output operation atomic with respect to the other writer.
+
+\end{document}

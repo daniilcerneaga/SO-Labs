@@ -1,0 +1,125 @@
+\documentclass[12pt,a4paper]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{lmodern}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false
+}
+
+\title{Laboratory Work No. 18\\A User-Level Thread Switch (xv6)}
+\author{Daniil Cerneaga, FAF-243\\
+Operating Systems, FCIM, Technical University of Moldova}
+\date{7 December 2026}
+
+\begin{document}
+\maketitle
+
+\section{Objective}
+
+The objective is to implement cooperative user-level threads in xv6. The
+program saves the execution context of one thread and restores the context
+of another, allowing them to share a process while using separate stacks.
+The implementation requires no kernel thread system calls.
+
+\section{Thread representation}
+
+The program in \texttt{user/uthread.c} supports four thread slots: one for
+the main thread and three for worker threads. A thread contains a state, a
+saved context, and its own 4096-byte stack aligned to 16 bytes.
+
+The saved context has fourteen 64-bit fields. Its order must match the byte
+offsets used by \texttt{user/uthread\_switch.S}:
+
+\begin{center}
+\begin{tabular}{lc}
+\toprule
+\textbf{Register} & \textbf{Offset (bytes)} \\
+\midrule
+\texttt{ra} & 0 \\
+\texttt{sp} & 8 \\
+\texttt{s0}--\texttt{s11} & 16--104, in 8-byte steps \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+When a worker is created, its initial return address is set to the worker
+function and its stack pointer is set to the aligned top of its private
+stack. The worker's function prologue establishes any callee-saved register
+values it needs.
+
+\section{Context switch and scheduler}
+
+The assembly routine saves the current thread's \texttt{ra}, \texttt{sp},
+and callee-saved registers \texttt{s0}--\texttt{s11} to the old context.
+It then loads those same registers from the new context and returns. Since
+the return address and stack pointer have changed, execution resumes in the
+selected thread on that thread's own stack.
+
+The scheduler scans the thread table in round-robin order for a runnable
+slot. A yielding thread is marked runnable; a thread that finishes is
+marked free. The main thread yields until all three workers have completed.
+Because scheduling is cooperative, a worker must yield voluntarily for
+another user-level thread to run.
+
+\section{Build and execution}
+
+In this repository, the runnable xv6 tree is \texttt{Lab10/xv6}; its
+Makefile includes the \texttt{uthread} program and links the assembly
+switch routine. Build and start xv6 with:
+
+\begin{lstlisting}
+cd Lab10/xv6
+make DETFLAGS= qemu
+\end{lstlisting}
+
+At the xv6 shell, run:
+
+\begin{lstlisting}
+uthread
+\end{lstlisting}
+
+The program was built and run in QEMU. The three workers alternated in
+A/B/C order for values 0 through 4, followed by:
+
+\begin{lstlisting}
+uthread: all threads finished
+\end{lstlisting}
+
+\section{Observe}
+
+\begin{enumerate}
+  \item \textbf{What does the switch routine save and restore?} It saves and
+  restores \texttt{ra}, \texttt{sp}, and \texttt{s0}--\texttt{s11}. This
+  preserves the callee-saved state required to resume each thread according
+  to the RISC-V calling convention.
+  \item \textbf{How does a new thread start?} Its initial context has
+  \texttt{ra} set to its worker function and \texttt{sp} set to the top of
+  its own aligned stack. The first context restore therefore returns into
+  the worker function with a separate stack.
+  \item \textbf{How are threads scheduled?} The cooperative round-robin
+  scheduler selects the next runnable slot after a thread yields or exits.
+  A thread that never yields cannot be preempted by this user-level
+  scheduler.
+\end{enumerate}
+
+\section{Conclusion}
+
+The experiment demonstrates that a small user-level scheduler can switch
+between execution contexts by saving and restoring the RISC-V callee-saved
+registers and stack pointer. Separate aligned stacks allow each worker to
+resume independently. Since the scheduler is cooperative, progress depends
+on each running worker yielding.
+
+\end{document}
